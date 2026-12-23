@@ -8,3 +8,4 @@ scikit-learn
 tensorflow
 joblib
 pytorch-tabnet
+shap

@@ -8,6 +8,13 @@ import joblib
 from tensorflow.keras.models import load_model
 from pytorch_tabnet.tab_model import TabNetClassifier
 
+try:
+    import shap
+    SHAP_AVAILABLE = True
+except ImportError:
+    shap = None
+    SHAP_AVAILABLE = False
+
 # =====================================================
 # PAGE CONFIG
 # =====================================================
@@ -298,10 +305,66 @@ st.markdown("""
 
 st.divider()
 
+@st.cache_data
+def load_training_data():
+    return pd.read_csv("data/processed/X_train.csv")
+
+def explain_ann_prediction(model, scaler, input_data, background_data):
+
+    background = background_data.sample(
+        n=min(25, len(background_data)),
+        random_state=42
+    )
+
+    background_scaled = scaler.transform(
+        background
+    ).astype(np.float32)
+
+    input_scaled = scaler.transform(
+        input_data
+    ).astype(np.float32)
+
+    def predict_probability(values):
+        values = np.asarray(values, dtype=np.float32)
+
+        return model.predict(
+            values,
+            verbose=0
+        ).reshape(-1)
+
+    explainer = shap.KernelExplainer(
+        predict_probability,
+        background_scaled
+    )
+
+    shap_values = explainer.shap_values(
+        input_scaled,
+        nsamples=100
+    )
+
+    if isinstance(shap_values, list):
+        shap_values = shap_values[0]
+
+    shap_values = np.asarray(shap_values).squeeze()
+
+    base_value = float(
+        np.asarray(explainer.expected_value).reshape(-1)[0]
+    )
+
+    return shap.Explanation(
+        values=shap_values,
+        base_values=base_value,
+        data=input_scaled[0],
+        feature_names=list(input_data.columns)
+    )
 
 # =====================================================
 # DASHBOARD OVERVIEW
 # =====================================================
+
+@st.cache_data
+def load_training_data():
+    return pd.read_csv("data/processed/X_train.csv")
 
 if page == "Dashboard Overview":
 
@@ -755,6 +818,58 @@ elif page == "Model Comparison":
             "Please check results/final_model_comparison_detailed.csv."
         )
 
+        # =====================================================
+        # SHAP EXPLAINABILITY
+        # =====================================================
+
+        @st.cache_data
+        def load_training_data():
+            return pd.read_csv("data/processed/X_train.csv")
+
+
+        def explain_ann_prediction(model, scaler, input_data, background_data):
+
+            background = background_data.sample(
+                n=min(25, len(background_data)),
+                random_state=42
+            )
+
+            background_scaled = scaler.transform(background).astype(np.float32)
+            input_scaled = scaler.transform(input_data).astype(np.float32)
+
+            def predict_probability(values):
+                values = np.asarray(values, dtype=np.float32)
+                return model.predict(values, verbose=0).reshape(-1)
+
+            explainer = shap.KernelExplainer(
+                predict_probability,
+                background_scaled
+            )
+
+            shap_values = explainer.shap_values(
+                input_scaled,
+                nsamples=100
+            )
+
+            if isinstance(shap_values, list):
+                shap_values = shap_values[0]
+
+            shap_values = np.asarray(shap_values).squeeze()
+
+            base_value = float(
+                np.asarray(explainer.expected_value).reshape(-1)[0]
+            )
+
+            return shap.Explanation(
+                values=shap_values,
+                base_values=base_value,
+                data=input_scaled[0],
+                feature_names=list(input_data.columns)
+            )
+            # =====================================================
+            # LOAD TRAINING DATA FOR SHAP
+            # =====================================================
+
 
 
 # =====================================================
@@ -935,6 +1050,7 @@ elif page == "Diabetes Prediction":
             "Predict Diabetes Status",
             use_container_width=True
         )
+    
 
     # -------------------------------------------------
     # Prediction
@@ -1038,6 +1154,60 @@ elif page == "Diabetes Prediction":
                 "health professional for medical assessment."
             )
 
+            # =====================================================
+            # SHAP EXPLANATION
+            # =====================================================
+
+            if selected_model == "ANN Baseline":
+
+                st.divider()
+                st.subheader("Why This Prediction?")
+
+                st.write(
+                    "SHAP explains how each health indicator contributes "
+                    "to the predicted diabetes probability."
+                )
+
+                if not SHAP_AVAILABLE:
+                    st.info("Install SHAP using: pip install shap")
+
+                else:
+                    with st.spinner("Calculating SHAP values..."):
+
+                        try:
+                            background_data = load_training_data()
+
+                            explanation = explain_ann_prediction(
+                                model=model,
+                                scaler=scaler,
+                                input_data=input_data,
+                                background_data=background_data
+                            )
+
+                            shap.plots.waterfall(
+                                explanation,
+                                max_display=12,
+                                show=False
+                            )
+
+                            fig = plt.gcf()
+                            st.pyplot(fig, clear_figure=True)
+                            plt.close(fig)
+
+                            st.caption(
+                                "Positive SHAP values increase the predicted "
+                                "Diabetes probability, while negative values "
+                                "decrease it."
+                            )
+
+                        except Exception as e:
+                            st.error(f"SHAP explanation failed: {e}")
+
+            else:
+                st.info(
+                    "SHAP explanation is currently available "
+                    "for ANN Baseline only."
+                )
+
         except Exception as e:
             st.error(f"Prediction failed: {e}")
-
